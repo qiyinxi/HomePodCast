@@ -14,7 +14,8 @@ public sealed partial class StreamController
     internal Func<CancellationToken, Task<List<AirPlayDevice>>>? BrowseReceivers { get; set; }
     public event Action<string, ReceiverProtocol, int?>? ReceiverProtocolConnected;
     public ReceiverProtocol? ActiveProtocol => _receiverSession?.Protocol
-        ?? (_raopClient != null ? ReceiverProtocol.Raop : ActiveSender != null ? ReceiverProtocol.AirPlay2Realtime : null);
+        ?? (_raopClient != null ? ReceiverProtocol.Raop
+            : ActiveSender != null || _client?.PtpRealtime != null ? ReceiverProtocol.AirPlay2Realtime : null);
 
     private bool UsesThirdPartyPath(AirPlayDevice? device)
     {
@@ -44,6 +45,7 @@ public sealed partial class StreamController
                 await WaitUntilFreeAsync(TakeoverPolicy.RetryTrigger(trigger, streamed), key,
                     [new BusyTarget(device.DeviceId, device.Name, device.Address, device.Port)], ct);
                 EnsureCapture(ct);
+                RestoreFifoTarget(); // within the ceiling the FIFO has: this path sets none (FitFifoTo)
                 var options = new ReceiverConnectOptions(250, Muted ? 0 : Volume, VolumeCapPercent, Pairings,
                     ReceiverPassword?.Invoke(device.DeviceId), Effects, Log.Info) { TimingPorts = ReceiverTimingPorts };
                 var session = await ThirdPartyConnections.ConnectAsync(device, ReceiverSettings?.Invoke(device.DeviceId), options, _fifo, ct,

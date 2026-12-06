@@ -24,6 +24,7 @@
 - [x] 建立参数实验：HomePod 报告的处理时间固定 85 ms（只有 `moviePlayback` 模式会升到 112），现有参数已是最低（Claude 2026-10-08 实机测过）。改了 `src/Net/AirPlayClient.cs` 的 SETUP 参数才需要重测
 - [x] 自动连接真实的 HomePod，首页推流状态：已连接、缓冲、音箱处理 85 ms、断音 0（Claude 2026-10-08 实机测过；连假 HomePod 时的首页：CI 自动测试：gui-smoke）。改了 `src/UI/TrayApp.cs` 的自动连接才需要重测
 - [x] 30 分钟稳定性（105 ms、完整采集链路、UU 虚拟声卡）：网络侧 0 跳包 0 重传；固定 12 ms 缓冲断音 25 次 → 改成自适应缓冲后 2 次（稳定在 18 ms）。之后又加了“不退回到出过断音的大小”，见「测试记录」（Claude 2026-10-08 实机测过）。改了 `src/Audio/AudioFifo.cs` 的自适应缓冲或采集（`src/Audio/LoopbackCapture.cs`）才需要重测
+- [ ] 记住学到的缓冲（UU 虚拟声卡、Apple TV 100 ms）：先用到日志里的 `fifo dropout` 行写着 `target 2x ms` 以上，退出再启动（或装一次更新），连上后日志有一行 `fifo: starts at … ms, learned from this capture device's dropouts earlier`，首页「缓冲」从那个数起步，头几分钟不再出现 `target 20 ms`、`target 24 ms` 这两次断音（用户 2026-11-26 反馈：更新重启后两次大断音，日志里缓冲从 16 ms 重新涨）。换一个采集设备再连，缓冲回到 16 ms。逻辑由 FifoMemoryTests／AudioFifoTests 覆盖，真实声卡上断音是否不再重演要听一次。改了 `src/Audio/AudioFifo.cs` 的 RestoreTarget、`src/StreamController.cs` 的 RestoreFifoTarget 或 `src/UI/TrayApp.FifoMemory.cs` 才需要重测
 - 手机 60 帧录像测延迟（最重要）：诊断 → 音画同步测试 → 开始，手机离屏幕和音箱都约 50 cm，录 15 秒以上，**发原文件**（不要经微信压缩）。改了 `src/Scenes.cs`、`src/Audio/AudioFifo.cs`、`src/Net/RtpSender.cs`、`src/Net/TimingServer.cs` 或 `src/UI/SyncTestForm.cs` 才需要重测
   - [x] 场景「游戏」（105 ms）：声音比画面晚 **118 ms**（8 下，115–125；目标 ≤ 145）。手机录像本身约 ±10 ms 误差（用户 2026-10-08 录像）
   - [x] 场景「推荐」（120 ms）：**137 ms**（10 下，124–144；上次 156）。当时缓冲被误涨到 20 ms（beta.4 已修），修好后应再少约 4 ms（用户 2026-10-08 录像）
@@ -140,7 +141,7 @@
 
 ### 十二、夜间自动断开（1.1 新增）
 
-设置 → 常规 →「夜间自动断开（实验性）」。测之前把「闲置多久后断开」设成 5 分钟，时段设成包含现在的一段（比如现在 22:10，就设 22:00 到 23:00）。音量不超过 25%。本节各项：改了 `src/NightDisconnectPolicy.cs`、`src/Audio/SoundActivity.cs`、`src/UI/TrayApp.NightDisconnect.cs` 或 `src/Native.cs` 的 `SinceLastInput` 才需要重测。
+设置 → 常规 →「夜间自动断开」。测之前把「闲置多久后断开」设成 5 分钟，时段设成包含现在的一段（比如现在 22:10，就设 22:00 到 23:00）。音量不超过 25%。本节各项：改了 `src/NightDisconnectPolicy.cs`、`src/Audio/SoundActivity.cs`、`src/UI/TrayApp.NightDisconnect.cs` 或 `src/Native.cs` 的 `SinceLastInput` 才需要重测。
 
 1. - [ ] 推流时关掉显示器（虚拟屏照常开着），不碰键鼠、不放声音：约 5 分钟后断开（检查每 30 秒一次，最多晚 30 秒），首页和托盘提示「夜间已自动断开，23:00 自动重新连接」，日志里有 `night disconnect: no keyboard or mouse input for … min, no sound for … min`；这时 iPhone 能直接隔空播放到 HomePod（单元测试：NightDisconnectTests；仍需实机：真实的键鼠空闲时间）
 2. - [ ] 不碰键鼠、但一直放视频或音乐：不断开；停掉播放 5 分钟后才断开（仍需实机：−60 dBFS 的门限对真实声音合不合适，很小声的背景音算不算有声音）
@@ -194,7 +195,7 @@
 - [ ] 其他设备反馈请附 `HomePodCast.exe scan --txt`、型号、实际协议、延迟及被拒绝请求；不要把软件接收端通过当成实机通过
 
 
-- [x] 极米 Z6X 投影仪（乐播 SDK，`rhd=5.6.0.0`，自称 AppleTV3,2，`et=0,3,5`）：**不支持**。它只在 Apple 的 FairPlay 加密下才建立音频会话，不加密、RSA、TCP、PCM、AirPlay 2 式 SETUP、HomeKit 配对都只回空的 200 OK，`fp-setup` 回 FairPlay 的 142 字节应答；HomePodCast 做不了 FairPlay。现在连接时直接提示「这台设备要求 Apple 的加密，HomePodCast 不支持。」，不再重试（Claude 2026-10-14 只握手、不发音频地实测；RaopTests 覆盖）。改了 `src/Net/RaopClient.cs` 的 SETUP 处理才需要重看
+- [x] 极米 Z6X 投影仪（乐播 SDK，`rhd=5.6.0.0`，自称 AppleTV3,2，`et=0,3,5`）：**不支持**。它只在 Apple 的 FairPlay 加密下才建立音频会话，不加密、RSA、TCP、PCM、AirPlay 2 式 SETUP、HomeKit 配对都只回空的 200 OK，`fp-setup` 回 FairPlay 的 142 字节应答；HomePodCast 目前不支持 FairPlay。现在连接时直接提示「这台设备要求 Apple 的加密，HomePodCast 不支持。」，不再重试（Claude 2026-10-14 只握手、不发音频地实测；RaopTests 覆盖）。改了 `src/Net/RaopClient.cs` 的 SETUP 处理才需要重看
 - [ ] 其他第三方 AirPlay 1 / AirPlay 2 设备：连不上时请用户发日志里「RAOP SETUP reply」那一行和 `HomePodCast.exe scan --txt` 的输出
 
 #### Apple TV：PIN 配对与推流（第 7 代，接上后再测）
@@ -219,6 +220,12 @@ Apple TV 的其他情况（改了 `src/Net/Mdns.cs`、`src/Net/SpeakerBusy.cs`�
 
 - [ ] `HomePodCast.exe scan --txt`：Apple TV 出现在列表里，记下它的型号和 flags
 - [ ] 直接推到 Apple TV（它接电视或功放出声）：能连上、有声音；用同步测试录像，记下延迟 ____ ms
+- [ ] 静音时放开 Apple TV（2026-11-26 新增；当天实机：会话挂着时家庭影院的两只 HomePod 灯常亮、喊「嘿 Siri」没有反应，断开马上恢复）。先打开 设置 → 常规 →「Apple TV 无声时断开（实验性）」（默认关：1.5.0 测试版 4 对所有人都开着，维护者当天觉得连接很怪，要求改成开关）。连上 Apple TV 后不放声音：约 60 秒后首页写「没有声音，已暂时断开 Apple TV，有声音时自动连接」，日志有 `Apple TV idle: no sound for … s`，**这时 HomePod 的灯灭了、Siri 有反应吗**；再放声音：自动连上（日志 `Apple TV idle: the PC plays something, connecting again`），开头大约丢多久的声音 ____ 秒；断开状态下点「连接」再点「断开」后放声音：不会自己连上。时间在 `config.json` 的 `AppleTvIdleReleaseSeconds`（默认 60）。2026-11-26 维护者的日志（测试版 4）：静音 60 秒后断开、输出一出声就重连都发生了，从读到声音到流建好 1.2 秒；同一份日志里，手动连接后 60 毫秒就被断开一次（计时从上一次连接算起，已改成从流建好算起）。Siri 是否恢复当时没有确认（单元测试：AppleTvIdleTests；仍需实机：Siri 恢复）。改了 `src/AppleTvIdlePolicy.cs`、`src/Audio/OutputMeter.cs` 或 `src/UI/TrayApp.AppleTvIdle.cs` 才需要重测
+- [ ] 哪个字段让家庭影院的 HomePod 不听 Siri（2026-11-26 新增，还没有结论）。当天无声试过的（`stream --ptp-realtime --apple-tv --silent --cap 10`，每种 10 秒，都带 `--session senderSupportsRelay=true --setup supportsDynamicStreamID=true --setup streamConnections=@文件.json`）：六种组合 Apple TV 全部接受，状态标志都是 0x38644，HomePod 的标志、`_companion-link` 的 `rpFl`、`_hap` 的 `s#` 在会话前后都不变，所以**没有不用人听就能判断 Siri 状态的读数**。能看出差别的只有流 SETUP 回的 `arrivalToRenderLatencyMs`：
+  - `isMedia=false usingScreen=true`（程序现在用的，会响、Siri 不应）：7 ms；去掉会话的 `isScreenMirroringSession` 也是 7 ms
+  - `isMedia=true usingScreen=true`：**27 ms**，是另一条渲染路径，没有听过
+  - `usingScreen=false`（`isMedia` 真假都一样）：4 ms，和 11-11 那些不出声的推流相同
+  - 要人在音箱旁边试：先用现在的组合确认灯亮、Siri 不应，再换 `--setup isMedia=true --setup usingScreen=true --tone --volume 20`：有声音吗？灯亮吗？喊 Siri 有反应吗？延迟多了多少
 - [ ] 家庭影院模式（HomePod 设为 Apple TV 的默认扬声器）下，推到 Apple TV：HomePod 出声吗？延迟 ____ ms，和直连 HomePod 的 141 ms 比哪个低。2026-11-07（Apple TV 4K 第三代，tvOS 27，家庭影院是一对 HomePod）：配对、会话、对时都正常，没有重发请求，但没有声音，HomePod 的灯也不亮。已经排除和还要试的：
   - [x] 界面里连 Apple TV，连上约 2 秒后补发一次音量（日志 `Apple TV: sending the volume again now that audio flows`）。2026-11-11（1.4.0 测试版 3）：补发了，仍然没有声音（单元测试：PairingFlowTests，只补发一次、HomePod 不补发）
   - [x] 命令行推提示音，维护者在听，2026-11-11：提前量 2 秒、同步包带延迟（`--legacy-sync`）、完全照 pyatv 的参数（自报 iPhone、latencyMin 11025、同步包提前 1.5 秒）、音量 50%、换会话参数（`isMultiSelectAirPlay=false`、`groupUUID`、`senderSupportsRelay=true`），全部没有声音。每次 Apple TV 都回 200、一直向电脑对时、没有重发请求，状态里多出第 17 位（会话进行中），两只 HomePod 的 TXT 不变
@@ -238,7 +245,19 @@ Apple TV 的其他情况（改了 `src/Net/Mdns.cs`、`src/Net/SpeakerBusy.cs`�
     - Apple TV 的 `updateInfo` 事件多出 `uglServerInfo={Port, Password, Addresses=[iPhone 的地址]}`，TXT 记录长了 51 字节（和多出 `pgid`、`pgcgl` 两项的长度相符）。也就是说 iPhone 是一个不在网络上广播的组长，Apple TV 把「到哪里找组长」告诉了遥控通道上的其他设备
     - 音量：iPhone 调的音量直接是集群的音量（`VolumeDidChange`，端点是 iPhone 的分组），我们发的音量从不反映到集群上
   - [x] 用上面的读数不出声地判断「通没通」，2026-11-12（`remote` 记录 + `/info` 轮询，输出是家庭影院）：四种组合都没有让 Apple TV 入组，标志只到 0x38644，HomePod 不变，TXT 不变：实时 + NTP、缓冲 + PTP（`stream --surround --apple-tv --silent`）、实时 + NTP 加 `--session groupUUID=new-uuid --session groupContainsGroupLeader=true`（推流期间 Apple TV 的 `gid` 仍是它自己的，我们给的分组 ID 被忽略）、**实时 + PTP**（当天新增的 `stream --ptp-realtime --apple-tv --silent`：跟随 Apple TV 的 PTP 时钟，同步包写在它的时间线上；每一步都回 200，`arrivalToRenderLatencyMs=4`）。所以无声和推流类型、对时方式都无关，差的是 iPhone 让 Apple TV 入组的那一步，它不在会话 SETUP 的 `groupUUID` 里。同时开两条遥控通道再推流，流的 SETUP 会被回 400（单元测试：PtpTimelineTests，只覆盖发送器换时间线；仍需实机：没有）
-  - [ ] 看 iPhone 到底发了什么：让 iPhone 投到一个我们能读明文的接收端（pyatv 的 `atvproxy airplay` 把请求转给真的 Apple TV 并记录；或者自己写一个记录用的假接收端），重点看会话 SETUP 的键、有没有在同一会话里开 130 型数据流、`uglServerInfo` 是哪一步给出去的。需要维护者用 iPhone 投一次
+  - [x] 看 iPhone 到底发了什么，2026-11-12 22:20（pyatv 0.18.0 的 `atvproxy airplay` 放在 Apple TV 前面，维护者用 iPhone 投了一次；代理要广播一个自己的 `psgid` 才会在 iPhone 上单独出现，名字是 Apple TV 的组名「家庭影院」，配对码 1111，配对服务端要 `srptools==1.0.1`）。iPhone（iOS 26.6.1）依次发：`/fp-setup` 两次；会话 SETUP（`timingProtocol=PTP`、`groupUUID`、`groupContainsGroupLeader=false`、`isMultiSelectAirPlay=true`、`senderSupportsRelay=true`、`senderPerceivedClusterType=2`、`supportsGroupCohesion=true`、`hijackID` 等）；RECORD；SETPEERSX；一串 `POST /command`（`updateMRNowPlayingInfo`、`updateMRPlaybackState`、`updateMRSupportedCommands`、`updateMRNowPlayingClient`、`setMRInfo`）；96 型音频流的 SETUP，但是新形式：请求里是 `streamConnections.streamConnectionTypeMediaDataControl.streamConnectionKeyEncryptionSeed`，回答里只有一个 `streamConnectionKeyPort`，没有 dataPort／controlPort。**会话 SETUP 一回来，Apple TV 的 TXT 就换成了 iPhone 的 `gid`、`igl=0`**：入组就是会话 SETUP。经代理这次没有声音（那条新连接代理没转发），也没有出现 `uglServerInfo` 和第 22 位
+  - [x] 用我们自己的推流无声复现，同一晚：**PTP 计时加 `senderSupportsRelay=true`，Apple TV 就加入我们的组**（遥控通道 `leader=False`，TXT 的 gid 是我们的 `groupUUID`，542 字节）；`senderPerceivedClusterType` 不需要；NTP 计时加这些键不入组（11-11 单独试 `senderSupportsRelay` 没用就是这个原因）。**第 20 位跟着 `POST /command updateMRPlaybackState` 走**（1 播放、2 暂停）：`stream --ptp-realtime --apple-tv --silent --session senderSupportsRelay=true --playing` 时 Apple TV 是 0x138644，两只 HomePod 是 0x1B8C04／0x1BAC04；缓冲流（`stream --surround --apple-tv --silent --session senderSupportsRelay=true --playing`）读数相同
+  - [x] 入组加「正在播放」之后听，2026-11-12 22:28 和 22:32（提示音，20% 一次、35% 两次，实时流和缓冲流）：**HomePod 的灯亮了，但都没有声音**。所以还差音频本身：要么是 iPhone 那种新的流连接，要么是 iPhone 直连时才有的 `uglServerInfo`／第 22 位
+  - [x] 代理把 iPhone 的 `streamConnectionTypeMediaDataControl` 连接解密后转给 Apple TV，iPhone 再投一次，2026-11-12 23:48：**解开了**，它和 130 型数据流一样用 HAP 分帧，密钥由配对的共享密钥和 `DataStream-Salt` 加种子导出。但这条连接上只有控制消息：iPhone 发一条 `flsh`（`flushUntilSeq`、`flushUntilTS`），Apple TV 回一条 `rply`，之后 15 秒没有别的；音频数据不在这条连接上，也没有 UDP 发到这个端口，SETUP 的回答里也没有别的端口。**仍然没有声音**，iPhone 自己重试了两次（重新 SETUP）。音频数据走哪条路，从代理这边看不到（可能直接发到 Apple TV 自己的地址，那样 Apple TV 会因为来源不是会话的对端而丢掉）
+  - [x] 同一次抓取：iPhone 先开一个只做遥控的会话（`isRemoteControlOnly`，130 型流，MediaRemote 消息），再开音频会话，这次**音频会话的 SETUP 里带 `uglServerInfo`**（iPhone 自己的端口、24 个字符的 Base64 密码、地址）；SETUP 一回来 Apple TV 就是 0x438644（第 22 位），之后两只 HomePod 也有第 22 位。音量用 `SET_PARAMETER` 发
+  - [x] 用我们自己的会话无声验证，2026-11-12 23:52：会话 SETUP 加 `uglServerInfo`（指向电脑上一个只听不答的端口；`--session uglServerInfo=@文件.json`）→ Apple TV 变成 0x438644，并且**一秒内连到那个端口**，发 `GET /info`（`qualifier=[txtAirPlay]`，User-Agent 是 `AirPlay/1005.13.2`）：它把发送端当成一台隔空播放接收端来连。没有回答时它等着，20 秒内没有再发别的
+  - [x] 回答 Apple TV 的回连，一步一步，无声，2026-11-13 00:09–00:19（电脑上一个自己写的端点，会话 SETUP 用 `uglServerInfo` 指过去）：
+    1. 它先 `GET /info`（只要 `txtAirPlay`），接着要配对。我们的 `/info` 不声明 HAP 能力时，它用旧式配对（32 字节 Ed25519 公钥，shairplay／UxPlay 公开过的那种）：走通了，它的签名校验通过，但随后断开，每 3–4 秒重来
+    2. 声明 HAP 配对能力（features 第 38、46、48 位）后，它改用瞬时配对（`X-Apple-HKP: 4`），配对码是 3939；走通，随后断开重来
+    3. 再声明「需要密码」（状态标志 0x80、TXT `pw=true`）后，瞬时配对的配对码变成 `uglServerInfo` 里的密码；走通，随后断开重来
+    4. 能力声明换成 Apple TV 自己那一套（`0x4A7FDFD5,0x3C177FDE`）后，配对之后它在加密通道里发的第一个请求是 **`POST /fp-setup`**（`FPLY` 第 3 版，`X-Apple-ET: 32`）：**Apple TV 要求组长和它做 FairPlay 握手**。这一步我们没有回答，到此为止
+    - 顺带：其中两次 iPhone（192.168.50.126，AirPlay/960.13.1）也连上了这个端口，同样发 `/fp-setup`
+  - [x] （2026-11-14 起已不需要，见下一条）还差的两件事，都没有公开资料：一是新形式的 96 型流的音频数据走哪里（我们的旧形式，UDP 的 dataPort／controlPort，Apple TV 接受、HomePod 亮灯、但不出声）；二是那个「组长服务端」要回答到哪一步（`/info`、用密码配对、遥控会话……）家庭影院才出声。第二件可以不用 iPhone、无声地一步一步试：每答对一步，看 Apple TV 下一步发什么。我们目前不发 `/fp-setup`
   - [x] 2026-11-14（1.4.0 测试版 5，`AirPlayClient.ConnectAsync` 对新版 Apple TV 改发镜像式实时 PCM 流）：维护者在界面里连 Apple TV，**家庭影院 HomePod 出声，延迟很低**。音量最大只到 Apple TV 自己的音量：我们发的音量在它上面再往下调，这个版本不改。据此去掉了 Apple TV 和家庭影院的「实验性」标注。改了 `src/Net/AirPlayClient.AppleTvPtp.cs`、`src/Net/PtpRealtimeSender.cs` 或 `ConnectAsync` 里的判断才需要重测
 - [ ] 家庭影院模式开着时，直连 HomePod 还能用吗？音箱报告的处理时间还是 85 ms 吗（日志里 arrivalToRenderLatency）
 - [ ] Apple TV 上在播放时，电脑去连：是否会抢占、托盘状态是否正确
@@ -261,7 +280,9 @@ Apple TV 的其他情况（改了 `src/Net/Mdns.cs`、`src/Net/SpeakerBusy.cs`�
 12. - [ ] 立体声对被接管时卡顿（2026-11-10 新增）：卧室这对是 Apple TV 的家庭影院音箱，首页连上、延迟低于 300 ms：首页出现「卧室是 Apple TV「…」的家庭影院音箱：它们之间的连接会定时占用 Wi-Fi……」和「应用」（以前只有单只 HomePod 有）；点「应用」后延迟变成 300 ms，还卡吗？____。日志每分钟有一行 `group network: ping=…`，卡顿前后的几行和 `group stats` 一起发我。2026-11-10：这对音箱在 200 ms 下仍然卡，45 分钟里没有一次重发请求；从接网线的电脑每 50 ms ping 一次、连续 5 分钟，两只音箱每秒约两次同时晚回，几乎每次都超过 60 ms，超过 108 ms（200 ms 留给网络的全部）的有 27 和 32 次，最大 172 ms，Apple TV 和路由器始终 1 ms 以内，所以提示的延迟从 200 改成 300 ms。2026-11-11（1.4.0 测试版 3，500 ms 下 50 分钟）：没有重发请求；音箱晚回超过 60 ms 的有 1424 次（约每分钟 28 次），超过 108 ms 的 106 次，超过 150 ms 的 12 次，最大 173 ms，没有超过 208 ms 的；之后改成 155 ms 仍然卡，而首页没有提示：那次是程序更新后重连自己的会话，没有经过「接管」，提示只认接管。现在只要选中的音箱（或立体声对的任何一只）是某台 Apple TV 的家庭影院音箱就提示，不管这次连接有没有接管（单元测试：TakeoverControllerTests、HomeNetworkTextTests、HomeTheaterTests，立体声对有网络监测和提示、多房间分组没有；仍需实机：提示出现、300 ms 够不够）。改了 `src/StreamController.Network.cs` 的 `WatchGroupNetwork` 才需要重测
 13. - [ ] Apple TV 正在播放时去连这对（2026-11-10 新增）：Apple TV 的声音最多被打断两次，之后状态停在「卧室是 Apple TV「…」的家庭影院音箱，Apple TV 正连着它」，日志有 `takeover: the speaker closed our connection 2 times in a row`，不再每 30 秒抢一次（2026-11-07 抢了 160 次）；再点「连接」会重新试两次（单元测试：TakeoverPolicyTests、TakeoverControllerTests；仍需实机：Apple TV 的声音只断两次）
 
-#### 立体声对（等有两只 HomePod 配成立体声对时再测）
+#### 立体声对
+
+2026-11-26：维护者决定不再标「实验性」。卧室这一对从 2026-11-03 起一直在用（界面里连接，几十分钟到几小时的推流，见下面各条的日期）。下面没打勾的是当时没有专门听或没有试的，不是已知问题。
 
 做法依据公开资料：两只音箱各连一路、都收到完整立体声，由这对音箱自己分左右；两路共用一个 groupUUID 和同一时间线（NTP）。「只连接主音箱」是为了验证主音箱会不会转发，默认关闭。以下命令都在安装目录运行，音量一律加 `--volume 20`。本节各项：改了 `src/Net/StereoPairs.cs`、`src/GroupPlan.cs`、`src/GroupRunner.cs`、`src/Net/SpeakerGroup.cs`、`src/StreamController.Group.cs` 或 `src/Net/RtpSender.cs` 的多路发送才需要重测。
 
@@ -391,6 +412,7 @@ Apple TV 的其他情况（改了 `src/Net/Mdns.cs`、`src/Net/SpeakerBusy.cs`�
 
 - **airplay-compat-e2e / aac-fixture**：经典 shairport-sync 的未加密、RSA 与密码场景，以及 shairport-sync AirPlay 2 + nqptp 的实时和 1.0 / 1.5 / 2.0 秒缓冲场景；Windows Media Foundation 生成 AAC，独立解码作参考，对齐后逐样本比较至少 6 秒，检查无缺口与请求延迟 ±50 ms。
 - **ReceiverLatencySelectionTests / ThirdPartyTests / BufferedAudioTests / PtpTests**：每设备设置、HomePod 场景隔离、协议回退、接收端延迟下限、加密帧、配对、时钟选举和校准回调；**gui-smoke** 增加中英德兼容延迟与设置行的页面遍历。
+- **AppleTvPresentationTests / PtpTimelineTests**：Apple TV 的 PTP 会话显示首页实际延迟、缓冲、音箱处理、重传和已推送时长，断开后清空；重传统计只计接收端的有效请求和成功回复。Apple TV 延迟标题和协议不带实验性标注，首页不再放「管理配置」，配置从左侧「使用配置」进入。
 
 
 每次 CI 构建都跑，失败时构建不通过、标签不发布；作业日志里每项检查一行，失败时看作业摘要和它的工件（`gui-screenshots`、`msi-e2e-logs`、`update-e2e-logs`、`msix-e2e-logs`、`extension-e2e-screenshots`）。细节见 `docs/RELEASING.md`。「实机确认过」写的是以前在真实设备上确认的日期。
@@ -418,7 +440,7 @@ Apple TV 的其他情况（改了 `src/Net/Mdns.cs`、`src/Net/SpeakerBusy.cs`�
   - 「仅在 Windows 静音时」：Windows 静音时按音量 +/−、静音键，HomePod 音量跟着变，Windows 保持静音（VolumeKeyForwardingTests、VolumeKeyModeTests）
   - 快捷键 Ctrl+Alt+PageUp / PageDown / Insert / N（HotkeyTests、GlitchMarkerTests；用户 2026-10-08 实机确认过）
   - 睡眠唤醒后自动重连；iPhone 抢占 HomePod 后电脑端不抢回、托盘显示被占用（TakeoverControllerTests、TakeoverPolicyTests、GroupRunnerTests；用户 2026-10-08 实机确认过）
-  - 夜间自动断开（实验性）：默认关；时段可以跨午夜（23:00–07:00 含 23:00、不含 07:00），开始和结束相同时从不断开；键鼠和声音都闲置够了才断开，只放声音或只动键鼠都不断开，时段开始前就闲置的时间也算；时段结束时只重连它自己断开的，中间手动连接或断开过就不重连，关掉这个设置也不重连；声音在所有音效之后测（HomePod 实际播放的），门限 −60 dBFS；断开后状态写「夜间已自动断开，07:00 自动重新连接」；设置能保存，旧配置没有这一项时是关的（NightDisconnectTests）
+  - 夜间自动断开：默认关；时段可以跨午夜（23:00–07:00 含 23:00、不含 07:00），开始和结束相同时从不断开；键鼠和声音都闲置够了才断开，只放声音或只动键鼠都不断开，时段开始前就闲置的时间也算；时段结束时只重连它自己断开的，中间手动连接或断开过就不重连，关掉这个设置也不重连；声音在所有音效之后测（HomePod 实际播放的），门限 −60 dBFS；断开后状态写「夜间已自动断开，07:00 自动重新连接」；设置能保存，旧配置没有这一项时是关的（NightDisconnectTests）
   - 测试版本机上「更新渠道」默认是「测试版」，正式版本机上默认是「正式版」；在测试版上切到「正式版」再检查（最新正式版比本机旧时）显示「当前测试版比最新正式版新……」，没有「更新」按钮（ReleaseSelectionTests、UpdateViewTests）
   - 统一多音箱页：旧 split/swap 与影院配置迁移，加载、保存、使用配置、文件播放均不意外改变实时组成员和位置，旧界面过渡期间仍能改 split/swap/offset（GroupSettingsTests）；音源限制位置、每台延迟与偏移、单台实时保留低延迟路径（GroupFormTests）；完整立体声输出保留左右并沿用环绕下混（CinemaTests）。
   - 音箱房间图：实际绘制方向符合前置、5.1 和 7.1 角度，窄／宽布局位置不重叠；空位下混去向直接采用现有混音规则；点选／键盘／声学测量高亮不启动声音；修改共用已有草稿，清空位置回到完整立体声并保留多个输出，切换立体声音源保留环绕位置（SpeakerRoomTests）。GUI 的全部 15 种语言、150% 专用分组场景检查可见视口里的位置和编辑控件，键盘与延迟草稿联动，生成的无声 5.1／7.1 文件仅检查布局并截图，不点播放、应用或测量（Walker.SpeakerRoom.cs，gui-output-groups-0 至 -4）。

@@ -207,16 +207,12 @@ internal sealed class HomePage : ScrollPage
         _latency.AccessibleName = L.T("延迟");
         var number = Ui.Row(12, _latencyHint, _latencyValue, _latencyHint);
         var slider = Ui.Row(4, _latency, minus, _latency, plus);
-        // 管理配置 in the header: in the picker's row it left the picker 「Pr…」 wide in German (the GUI smoke test's screenshots).
-        var manage = new FluentButton(L.T("管理配置"), ButtonKind.Subtle);
         var header = _sceneHeader = Ui.Header(L.T("场景"));
-        var head = Ui.Row(8, header, header, manage);
         var profiles = Ui.Row(8, _profiles, _profiles, _profileApply);
         _homePodLatency = Ui.Stack(10, _scenes, profiles, number, _lag, slider, _movieHint);
         _receiverLatency = new ReceiverLatencyPanel(_app);
         _receiverLatency.LatencyChanged += () => { ShowLatency(); LatencyChanged?.Invoke(); _app.KickPlayers(); };
-        var card = Ui.Card(head, _homePodLatency, _receiverLatency, _destinationLatency);
-        manage.Click += (_, _) => _app.ShowProfiles(FindForm()!);
+        var card = Ui.Card(header, _homePodLatency, _receiverLatency, _destinationLatency);
         _profileApply.Click += (_, _) =>
         {
             if (_profiles.SelectedIndex >= 0 && _profiles.SelectedIndex < _profileIds.Length)
@@ -442,9 +438,9 @@ internal sealed class HomePage : ScrollPage
                 L.F("此去处的延迟可在「{0}」逐个调整。", L.T("混音器")) : "";
         if (scopedGroup && _app.Controller.Capture?.ExtraLatencyMs is > 0)
             _destinationLatency.Text += "\n" + L.F("按程序采集额外延迟约 {0} ms。", Audio.RoutedCapture.RoutedExtraLatencyMs);
-        _sceneHeader.Text = selection == null ? L.T("场景") : L.T("设备延迟（实验性）"); // experimental since 1.1
+        _sceneHeader.Text = selection == null ? L.T("场景") : L.T("设备延迟");
         if (scopedGroup) _sceneHeader.Text = L.T("各去处状态（实验性）"); // experimental since 1.3
-        _sceneHeader.Wrap = selection != null; // Long receiver labels share the header with 管理配置.
+        _sceneHeader.Wrap = selection != null;
         int ms = selection?.Value ?? (scopedGroup ? cfg.LatencyMs : _tuner.Value);
         _latency.Value = _tuner.Value;
         _scenes.SelectedIndex = Array.IndexOf(Scenes.All, cfg.Scene);
@@ -520,13 +516,7 @@ internal sealed class HomePage : ScrollPage
         _devices = devices;
         _device.Items.Clear();
         var scan = _app.LastScan;
-        foreach (var d in devices)
-        {
-            string label = DeviceLabel(d, scan);
-            string kind = ReceiverKinds.Label(d.Kind);
-            // A pair's entry has no model of its own (Unknown), but is two HomePods: no 「· 未知 AirPlay 设备」 after it.
-            _device.Items.Add(d.Kind is ReceiverKind.HomePod || StereoPairs.IsPairId(d.DeviceId) ? label : $"{label} · {kind}");
-        }
+        foreach (var d in devices) _device.Items.Add(PickerLabel(d, scan));
         _device.SelectedIndex = SelectedIndex(devices, _app.Config.DeviceId);
         ShowSpeaker();
     }
@@ -596,6 +586,19 @@ internal sealed class HomePage : ScrollPage
         return L.F("{0}（{1}）", d.Name, FriendlyModel(d.Model));
     }
 
+    /// <summary>
+    /// The picker's line: <see cref="DeviceLabel"/>, and the kind of receiver after it where the label does not say it.
+    /// A HomePod's label is its model. A pair's entry has no model of its own (Unknown), but is two HomePods: no
+    /// 「· 未知 AirPlay 设备」 after it. 2026-11-26: an Apple TV read 「书房电视（Apple TV，家庭影院：…） · Apple TV」.
+    /// </summary>
+    internal static string PickerLabel(AirPlayDevice d, IReadOnlyList<AirPlayDevice> scan)
+    {
+        string label = DeviceLabel(d, scan);
+        string kind = ReceiverKinds.Label(d.Kind);
+        return d.Kind is ReceiverKind.HomePod || StereoPairs.IsPairId(d.DeviceId) || label.Contains(kind, StringComparison.OrdinalIgnoreCase)
+            ? label : $"{label} · {kind}";
+    }
+
     public void UpdateState()
     {
         ShowOutputGroups(); ShowSpeaker();
@@ -633,7 +636,7 @@ internal sealed class HomePage : ScrollPage
 #endif
         var c = _app.Controller;
         ShowGroupOutputStatus();
-        var s = c.ActiveSender;
+        var retransmissions = c.RetransmissionStats;
         bool streaming = c.AudioSessionIdentity != null && c.State == StreamState.Streaming;
         bool live = streaming && c.HealthWatched && _app.ReceiverSelection == null; // a single speaker or a stereo pair: the network is watched
         int arrivalToRender = c.SpeakerProcessingMs; // the speaker's own time, as the floor assumes it (a group: its slowest member's)
@@ -678,7 +681,7 @@ internal sealed class HomePage : ScrollPage
             ? (_app.ReceiverSelection != null ? c.ReceiverSession?.ArrivalToRenderMs ?? c.Client?.ArrivalToRenderMs : c.ArrivalToRenderMs)?.ToString()
             : null);
         _effective.SetValue(streaming ? c.EffectiveLatencyMs.ToString() : null);
-        _resent.SetValue(streaming && s != null ? $"{s.Retransmitted}/{s.RetransmitRequests}" : null);
+        _resent.SetValue(streaming && retransmissions is { } stats ? $"{stats.Sent}/{stats.Requested}" : null);
         ShowNetwork(verdict, live);
         ShowPcSound();
     }
@@ -799,9 +802,14 @@ internal sealed class HomePage : ScrollPage
     internal const int HomeTheaterLatencyMs = 300;
 
     /// <summary>Shown as soon as such a HomePod streams below <see cref="HomeTheaterLatencyMs"/>, before any dropout.</summary>
+    /// <remarks>
+    /// The way out it names (here and in <see cref="NetworkHintText"/>) is the Apple TV itself in the speaker list: since
+    /// 2026-11-14 a stream to the Apple TV plays through these HomePods at low latency. Until 2026-11-26 it said to set
+    /// the Apple TV's audio output back to the TV, which gives the home theater up; the maintainer asked for this instead.
+    /// </remarks>
     internal static string HomeTheaterNotice(string speaker, string appleTv) =>
         L.F("{0}是 Apple TV「{1}」的家庭影院音箱：它们之间的连接会定时占用 Wi-Fi，延迟低于 {2} ms 时可能断音。" +
-            "打游戏时在 Apple TV 上把音频输出改回电视最管用，也可以把延迟调到 {2} ms", speaker, appleTv, HomeTheaterLatencyMs)
+            "在音箱列表里改选「{1}」直接连接 Apple TV 最管用，也可以把延迟调到 {2} ms", speaker, appleTv, HomeTheaterLatencyMs)
             .Replace(" ms", " ms");
 
     /// <summary>
@@ -822,9 +830,9 @@ internal sealed class HomePage : ScrollPage
         {
             (_, { } ms) when homeTheater => L.F("HomePod 那边的 Wi-Fi 最近不太稳（10 分钟内可能断音 {0} 次），建议把延迟调到 {1} ms。" +
                                                 "这台 HomePod 是 Apple TV「{2}」的家庭影院音箱，它们之间的连接会定时占用 Wi-Fi，" +
-                                                "在 Apple TV 上把音频输出改回电视更管用", n, ms, homeTheaterTv),
+                                                "在音箱列表里改选「{2}」直接连接 Apple TV 更管用", n, ms, homeTheaterTv),
             (_, null) when homeTheater => L.F("HomePod 那边的 Wi-Fi 最近不太稳（10 分钟内可能断音 {0} 次）。这台 HomePod 是 Apple TV「{1}」" +
-                                              "的家庭影院音箱，它们之间的连接会定时占用 Wi-Fi：在 Apple TV 上把音频输出改回电视最管用", n, homeTheaterTv),
+                                              "的家庭影院音箱，它们之间的连接会定时占用 Wi-Fi：在音箱列表里改选「{1}」直接连接 Apple TV 最管用", n, homeTheaterTv),
             (NetworkHop.Speaker, { } ms) => L.F("HomePod 那边的 Wi-Fi 最近不太稳（10 分钟内可能断音 {0} 次），建议把延迟调到 {1} ms。" +
                                                  "HomePod 如果连在 2.4G 上，改连 5G 更管用", n, ms),
             (NetworkHop.Pc, { } ms) => L.F("电脑这边的 Wi-Fi 最近不太稳（10 分钟内可能断音 {0} 次），建议把延迟调到 {1} ms", n, ms),

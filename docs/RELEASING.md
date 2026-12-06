@@ -25,7 +25,7 @@ Both flows below are done by `tools/release.ps1` (PowerShell 7, git and an authe
 
 The version is `<Version>` in `src/HomePodCast.csproj`. It is set on `dev` in a commit of its own, "Version X.Y.Z", after the previous stable release; every beta and the stable release of X.Y.Z are built from it. CI builds of branches and PRs take it too, as prereleases of X.Y.Z: `X.Y.Z-dev.<run>` for a push to `dev` (other branches by their name likewise) and `X.Y.Z-pr.<n>.<run>` for a PR, with the MSI version X.Y.Z.<run> (see [The installer in CI](#the-installer-in-ci)). Until 2026-10-13 they were `0.2.0-…` whatever the version.
 
-**Experimental features.** A feature first released in a 1.Y.z version is marked experimental in the app, the README and the release notes for the whole 1.Y line. The next minor version, 1.(Y+1).0, drops the label, unless a known problem keeps it; its release notes say which features are no longer experimental. Each label in the code has a `// experimental since 1.Y` comment next to it, so that `git grep "experimental since 1.Y"` finds them all when the minor version goes up. Labels that say a feature has never been tested on real hardware (stereo pairs, multi-room, the wireless cinema) are a different matter: they stay until it has been; `docs/device-test-checklist.zh-CN.md` lists those tests under 「实验性功能」.
+**Experimental features.** A feature first released in a 1.Y.z version is marked experimental in the app, the README and the release notes for the whole 1.Y line. The next minor version, 1.(Y+1).0, drops the label, unless a known problem keeps it; its release notes say which features are no longer experimental. Each label in the code has a `// experimental since 1.Y` comment next to it, so that `git grep "experimental since 1.Y"` finds them all when the minor version goes up. Labels that say a feature has never been tested on real hardware (multi-room, the wireless cinema) are a different matter: they stay until it has been; `docs/device-test-checklist.zh-CN.md` lists those tests under 「实验性功能」.
 
 ### Making a beta
 
@@ -39,7 +39,7 @@ It releases a snapshot of `origin/dev`: the commit `dev` is at when it starts. P
 The script:
 
 - takes `origin/dev`'s commit after `git fetch` and reads everything from that commit (`<Version>` through `git show`), not from the working tree, so it runs from any clone or worktree, whatever is checked out there;
-- refuses when `vX.Y.Z` exists already, when the commit has a release tag already, and while another release is going on: an open PR to `main`, a promotion branch's CI or another tag build running, or a snapshot branch pushed from another checkout;
+- refuses when `vX.Y.Z` exists already, when the commit has a release tag already, and while another release is going on: an open release PR to `main` (`release/X.Y.Z` of this repository; other PRs to `main`, such as a fork's feature PR, are only named with a warning), a promotion branch's CI or another tag build running, or a snapshot branch pushed from another checkout;
 - takes N = 1 + the highest `vX.Y.Z-beta.N` here or on origin, counting tags whose build failed;
 - tags the commit right away if a push run of `build.yml` has already passed on it (on `dev`, `main` or `release/**`, which is what the release checks accept), and refuses if `dev`'s CI failed on it. Otherwise it pushes the snapshot branch `release/snapshot/vX.Y.Z-beta.N` at the commit and waits for that branch's CI (`gh run watch`). build.yml runs on `release/**`, and each branch has a concurrency group of its own, so pushes to `dev` can't cancel this run;
 - creates the annotated tag `vX.Y.Z-beta.N` ("HomePodCast X.Y.Z beta N") on the commit and pushes it;
@@ -236,7 +236,7 @@ The tag stays: never move or delete a pushed tag, not even one whose build faile
 
 版本号是 `src/HomePodCast.csproj` 里的 `<Version>`。上一个正式版发布后，在 `dev` 上用一个单独的提交 "Version X.Y.Z" 设置；X.Y.Z 的所有测试版和正式版都用它构建。分支和 PR 的 CI 构建也用它，作为 X.Y.Z 的预发布版本：推送到 `dev` 是 `X.Y.Z-dev.<运行号>`（其他分支同样用分支名），PR 是 `X.Y.Z-pr.<PR 号>.<运行号>`，MSI 版本是 X.Y.Z.<运行号>（见「[CI 里的安装包测试](#ci-里的安装包测试)」）。2026-10-13 之前它们不管版本号是多少都是 `0.2.0-…`。
 
-**实验性功能。** 在 1.Y.z 版本里第一次发布的功能，在整个 1.Y 系列里都在程序、README 和发布说明里标成「实验性」。到下一个次版本 1.(Y+1).0 去掉这个标注，除非还有已知问题；1.(Y+1).0 的发布说明要写明哪些功能不再是实验性的。代码里每处标注旁边都加一条 `// experimental since 1.Y` 注释，升次版本时用 `git grep "experimental since 1.Y"` 就能全部找到。因为「还没在真实设备上测过」而标的实验性（立体声对、多房间、无线影院）是另一回事：要等实机测过才去掉；要测的项在 `docs/device-test-checklist.zh-CN.md` 的「实验性功能」里。
+**实验性功能。** 在 1.Y.z 版本里第一次发布的功能，在整个 1.Y 系列里都在程序、README 和发布说明里标成「实验性」。到下一个次版本 1.(Y+1).0 去掉这个标注，除非还有已知问题；1.(Y+1).0 的发布说明要写明哪些功能不再是实验性的。代码里每处标注旁边都加一条 `// experimental since 1.Y` 注释，升次版本时用 `git grep "experimental since 1.Y"` 就能全部找到。因为「还没在真实设备上测过」而标的实验性（多房间、无线影院）是另一回事：要等实机测过才去掉；要测的项在 `docs/device-test-checklist.zh-CN.md` 的「实验性功能」里。
 
 ### 发测试版
 
@@ -250,7 +250,7 @@ The tag stays: never move or delete a pushed tag, not even one whose build faile
 脚本会：
 
 - `git fetch` 之后取 `origin/dev` 的提交，所有内容都从这个提交读取（`<Version>` 用 `git show` 读），不读工作区，所以在任何克隆或工作树里都能运行，不管那里检出的是什么；
-- 在这些情况下拒绝：`vX.Y.Z` 已经存在；这个提交已经有发布标签；还有别的发布正在进行：有打开的到 `main` 的 PR、转正分支的 CI 或另一个标签构建正在运行、或者有从另一个检出推送的快照分支；
+- 在这些情况下拒绝：`vX.Y.Z` 已经存在；这个提交已经有发布标签；还有别的发布正在进行：有打开的到 `main` 的发布 PR（本仓库的 `release/X.Y.Z`；其他到 `main` 的 PR，比如外部仓库的功能 PR，只警告、不等待）、转正分支的 CI 或另一个标签构建正在运行、或者有从另一个检出推送的快照分支；
 - 取 N = 本地或 origin 上最大的 `vX.Y.Z-beta.N` + 1，构建失败的标签也算；
 - 如果这个提交已经有一次 `build.yml` 的推送运行通过了（在 `dev`、`main` 或 `release/**` 上，也就是发布检查认可的那些），就直接打标签；如果 `dev` 的 CI 在它上面失败了，就拒绝。否则把快照分支 `release/snapshot/vX.Y.Z-beta.N` 推送到这个提交上，等这个分支的 CI（`gh run watch`）。build.yml 对 `release/**` 也会运行，而且每个分支有自己的并发组，所以推送 `dev` 取消不了这次运行；
 - 在这个提交上创建附注标签 `vX.Y.Z-beta.N`（"HomePodCast X.Y.Z beta N"）并推送；

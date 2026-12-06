@@ -18,6 +18,9 @@ internal sealed record PtpTimeline(Func<long, ulong> TimeAt, Func<ulong> ClockId
 internal sealed class PtpRealtimeSender : IDisposable
 {
     private static readonly long LateLimit = MediaClock.FromMs(60);
+
+    /// <summary>A stall longer than this ends the session (see <see cref="Send"/>); shorter ones are jumped over.</summary>
+    private static readonly long GiveUpLimit = MediaClock.FromMs(2000);
     private readonly UdpClient _audio, _control;
     private readonly IPEndPoint _controlPeer;
     private readonly CounterCipher _cipher;
@@ -34,7 +37,8 @@ internal sealed class PtpRealtimeSender : IDisposable
     private readonly object _lifecycle = new();
     private Thread? _sender;
     private Task _resends = Task.CompletedTask;
-    private long _packets;
+    private long _packets, _skipped, _lateWakeups, _maxLateTicks;
+    private long _retransmitted, _retransmitRequests;
     private int _disposed;
     private long? _startAt;
     private ReceiverPcmReader? _readAudio;
@@ -49,6 +53,15 @@ internal sealed class PtpRealtimeSender : IDisposable
     public ushort FirstSeq { get; } = (ushort)RandomNumberGenerator.GetInt32(65536);
     public long StartedAt { get; private set; }
     public long PacketsSent => Interlocked.Read(ref _packets);
+
+    /// <summary>Packets never sent because the sender jumped its timeline over them after a stall on this PC.</summary>
+    public long SkippedPackets => Interlocked.Read(ref _skipped);
+
+    /// <summary>Packets after the first that went out more than 2 ms after their time, and the latest of them (as RtpSender counts).</summary>
+    public long LateWakeups => Interlocked.Read(ref _lateWakeups);
+    public double MaxLateMs => MediaClock.ToMs(Interlocked.Read(ref _maxLateTicks));
+    public long Retransmitted => Interlocked.Read(ref _retransmitted);
+    public long RetransmitRequests => Interlocked.Read(ref _retransmitRequests);
     public Action<long>? OnsetSent { get; set; }
     public event Action<Exception>? Failed;
 
@@ -58,7 +71,7 @@ internal sealed class PtpRealtimeSender : IDisposable
         : this(local, peer, dataPort, controlPort, control, key, ssrc, latency, alac, fifo, effects,
             new PtpTimeline(clock.TimeAt, () => clock.ClockId, () => clock.IsMaster), modernStream) { }
 
-    /// <summary>The same stream on a timeline that is not this PC's own clock (the Apple TV experiment follows the receiver's).</summary>
+    /// <summary>The same stream on a timeline that is not this PC's own clock (Apple TV follows the receiver's).</summary>
     public PtpRealtimeSender(IPAddress local, IPAddress peer, int dataPort, int controlPort, UdpClient control,
         byte[] key, uint ssrc, int latency, bool alac, AudioFifo fifo, IAudioEffect? effects, PtpTimeline clock,
         bool modernStream = false)
@@ -137,38 +150,56 @@ internal sealed class PtpRealtimeSender : IDisposable
         try
         {
             using var mmcss = Native.EnterMmcss("Pro Audio");
+            // This loop waited with WaitHandle.WaitOne(ms), which ends on the system timer's tick. 2026-11-27, the
+            // maintainer's PC, a plain process: WaitOne(7) took 15.5 ms (median of 300; 13.9 to 30.3), two packets' time.
+            // So packets went out in pairs, each up to a tick late, and the FIFO was read two packets at once, which a
+            // 16 ms target cannot feed: an Apple TV session began with "fifo dropout … target 20 ms", "… target 24 ms".
+            using var timer = new Native.PreciseTimer();
             var audio = new float[704]; var pcm = new short[704];
-            var stopped = _stop.Token.WaitHandle;
+            long stopCheck = MediaClock.FromMs(20); // a wait for a far start is cut up, so that stopping never waits for it
             long start = StartedAt = _startAt ?? MediaClock.Now, n = 0, nextSync = start;
             int quiet = 0;
             bool sent = false, firstSync = true;
             while (!_stop.IsCancellationRequested)
             {
                 long deadline = start + (long)(n * 352.0 * MediaClock.Frequency / 44100);
-                if (_startAt != null)
+                for (long left; (left = deadline - MediaClock.Now) > 0;)
                 {
-                    while (MediaClock.Now < deadline)
-                        if (stopped.WaitOne(Math.Max(1, (int)MediaClock.ToMs(deadline - MediaClock.Now)))) return;
-                }
-                else
-                {
-                    int wait = (int)MediaClock.ToMs(deadline - MediaClock.Now);
-                    if (wait > 0 && stopped.WaitOne(wait)) return;
+                    timer.Sleep(Math.Min(left, stopCheck));
+                    if (_stop.IsCancellationRequested) return;
                 }
                 if (!_clock.Usable()) throw new IOException("PTP master changed; reconnect is required");
                 long late = MediaClock.Now - deadline;
                 if (late > LateLimit)
                 {
-                    if (sent) throw new IOException($"PTP realtime sender missed its deadline: packet {n} {MediaClock.ToMs(late):F0} ms late");
-                    // Nothing has gone out yet, so the receiver loses nothing if this leg joins the common timeline
-                    // where it is now, as RtpSender does after a stall: a later packet with the RTP time the epoch gives
-                    // it, and still none sent more than 60 ms late. Its Start came late (the group's RTSP round trips, a
-                    // busy machine) or it woke late for packet 0. 2026-10-17: with forced GCs running on this PC, the
-                    // test's Start returned 425-648 ms after the epoch it had chosen, and failing cost the session.
+                    // Too long for a stall of this PC (a suspend, a debugger): the receiver has given the session up by now.
+                    if (sent && late > GiveUpLimit)
+                        throw new IOException($"PTP realtime sender missed its deadline: packet {n} {MediaClock.ToMs(late):F0} ms late");
+                    // Join the timeline where it is now, as RtpSender does after a stall: a later packet with the RTP time
+                    // the epoch gives it, and still none sent more than 60 ms late. The receiver hears the packets jumped
+                    // over as a hole of that length, and nothing else changes.
+                    // Before the first packet the receiver loses nothing at all: this leg's Start came late (the group's
+                    // RTSP round trips, a busy machine) or it woke late for packet 0. 2026-10-17: with forced GCs running
+                    // on this PC, the test's Start returned 425-648 ms after the epoch it had chosen, and failing cost the
+                    // session.
+                    // After it, a stall used to end the session. 2026-11-26, the maintainer's log (a stream to an Apple TV):
+                    // "packet 189431 236 ms late" was followed by a reconnect, about 4 s without sound for a hole of a
+                    // quarter of a second.
                     long skip = (long)(late * 44100.0 / 352 / MediaClock.Frequency);
-                    Log.Warn($"PTP realtime sender {MediaClock.ToMs(late):F0} ms late for packet {n} before sending any, joins at packet {n + skip}");
+                    if (sent)
+                    {
+                        Interlocked.Add(ref _skipped, skip);
+                        if (_readAudio == null) _fifo.DiscardToTarget(); // what piled up meanwhile would play late
+                        Log.Warn($"PTP realtime sender stalled {MediaClock.ToMs(late):F0} ms at packet {n}, skipped {skip} packets");
+                    }
+                    else Log.Warn($"PTP realtime sender {MediaClock.ToMs(late):F0} ms late for packet {n} before sending any, joins at packet {n + skip}");
                     n += skip;
                     continue;
+                }
+                if (sent && late > MediaClock.FromMs(2))
+                {
+                    Interlocked.Increment(ref _lateWakeups);
+                    if (late > Interlocked.Read(ref _maxLateTicks)) Interlocked.Exchange(ref _maxLateTicks, late);
                 }
                 if (MediaClock.Now >= nextSync)
                 {
@@ -226,12 +257,14 @@ internal sealed class PtpRealtimeSender : IDisposable
                     || (request.Buffer[1] & 0x7f) != 0x55) continue;
                 ushort begin = BinaryPrimitives.ReadUInt16BigEndian(request.Buffer.AsSpan(4));
                 int count = Math.Min(64, (int)BinaryPrimitives.ReadUInt16BigEndian(request.Buffer.AsSpan(6)));
+                Interlocked.Add(ref _retransmitRequests, count);
                 for (int i = 0; i < count; i++)
                 {
                     byte[]? packet; lock (_history) _history.TryGetValue(unchecked((ushort)(begin + i)), out packet);
                     if (packet == null) continue;
                     byte[] reply = [0x80, 0xd6, packet[2], packet[3], .. packet];
                     await _control.SendAsync(reply, request.RemoteEndPoint, _stop.Token);
+                    Interlocked.Increment(ref _retransmitted);
                 }
             }
         }

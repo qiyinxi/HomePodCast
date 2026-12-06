@@ -13,7 +13,7 @@ These protect the maintainer's own setup. Breaking one has happened before and c
   is truly needed, ask first, and use a test profile (`HOMEPODCAST_PROFILE=<name>`: own config folder and
   single-instance name) whose config has `AutoConnect` false and no `DeviceId`. GUI checks belong in CI (`gui-smoke`).
 - **Nothing audible.** Never stream captured audio or tones to a real speaker unless the maintainer asked for that
-  test; then at most 25 % volume (`--cap`). Protocol experiments use `HomePodCast.exe stream --silent --cap 10`.
+  test; then at most 45 % volume (`--cap`; 25 % until 2026-11-12, 35 % until 2026-11-13). Protocol experiments use `HomePodCast.exe stream --silent --cap 10`.
   Never set `HOMEPODCAST_LIVE_AUDIO`.
 - **Don't take over a speaker another device is using** (an iPhone, the Apple TV's home theater) without the
   maintainer's explicit OK for that test.
@@ -36,6 +36,12 @@ node --test (Get-ChildItem extension/test -Filter *.test.js).FullName
 ```
 
 - A Debug build goes to `app\HomePodCast.exe`: a firewall rule on the maintainer's PC points at that path, so keep it.
+- That rule is for the main checkout's path only. Windows Firewall shows its alert for every other exe path that opens a
+  listening socket, and the alert needs the maintainer's admin approval (2026-11-26: a worktree's own
+  `app\HomePodCast.exe` put it on their screen while they were away). So before a command that opens a session to a
+  speaker (`stream`, `remote`, group and surround tests; `info` only connects out and is fine), copy the worktree's `app\`
+  build into the main checkout's `app\` and run it from there, or use a path that already has a rule
+  (`Get-NetFirewallApplicationFilter | Where-Object Program -like '*HomePodCast*'`). Never add a rule yourself.
 - The C# tests use in-process fakes (AirPlay receiver, HomePod, Apple TV, release feed, local API); they need no
   speaker and make no sound. Every change keeps them green, and new behaviour gets a test.
 - Tests listen on loopback only (`IPAddress.Loopback`, never `Any` or a LAN address), fakes and the code under test
@@ -89,7 +95,7 @@ node --test (Get-ChildItem extension/test -Filter *.test.js).FullName
 - **Experimental features**: a feature first released in 1.Y.z is labelled experimental (UI, README, release notes)
   until 1.(Y+1).0 drops the label, unless a known problem keeps it. Put `// experimental since 1.Y` next to each label
   in the code so the bump can find them (`git grep "experimental since 1.1"`). Labels that say a feature was never
-  tested on real hardware (stereo pairs, multi-room, Apple TV pairing) stay until it has been.
+  tested on real hardware (multi-room, the wireless cinema) stay until it has been.
 
 ## Working alongside the other agent
 
